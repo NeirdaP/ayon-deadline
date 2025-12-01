@@ -218,12 +218,12 @@ class AbstractSubmitDeadline(
         # rendering is done from the published Work File. The original work
         # file name is clearer because it can also have subversion strings,
         # etc. which are stripped for the published file.
-        batch_name = os.path.basename(context.data["currentFile"])
+        batch_name = context.data["projectName"] + context.data["folderPath"]
 
         if is_in_tests():
             batch_name += datetime.now().strftime("%d%m%Y%H%M%S")
 
-        job_info.Name = "%s - %s" % (batch_name, instance.name)
+        job_info.Name = f"{batch_name} - {instance.name}"
         job_info.BatchName = batch_name
         # TODO clean deadlineUser
         job_info.UserName = context.data.get("deadlineUser", getpass.getuser())
