@@ -222,9 +222,9 @@ class AbstractSubmitDeadline(
 
         if is_in_tests():
             batch_name += datetime.now().strftime("%d%m%Y%H%M%S")
-
-        job_info.Name = f"{batch_name} - {instance.name}"
-        job_info.BatchName = batch_name
+        version = f"v{context.data['version']:03}"
+        job_info.Name = f"{batch_name} - {instance.name} - {version}"
+        job_info.BatchName = f"{batch_name} - {context.data['task']}"
         # TODO clean deadlineUser
         job_info.UserName = context.data.get("deadlineUser", getpass.getuser())
         job_info.Comment = context.data.get("comment")
