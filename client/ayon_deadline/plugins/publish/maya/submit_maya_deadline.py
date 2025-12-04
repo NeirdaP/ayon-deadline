@@ -171,8 +171,6 @@ class MayaSubmitDeadline(abstract_submit_deadline.AbstractSubmitDeadline,
         strict_error_checking = attr_values.get("strict_error_checking",
                                                 self.strict_error_checking)
 
-        print("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
-        print(f"{os.path.dirname(startup_scripts.__file__)}/launch_convert_references_to_unc.mel")
         plugin_info = MayaPluginInfo(
             SceneFile=self.scene_path,
             Version=cmds.about(version=True),
