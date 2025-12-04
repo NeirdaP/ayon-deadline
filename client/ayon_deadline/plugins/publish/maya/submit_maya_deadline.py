@@ -40,6 +40,7 @@ from ayon_maya.api.lib_rendersettings import RenderSettings
 from ayon_maya.api.lib import get_attr_in_layer
 
 from ayon_deadline import abstract_submit_deadline
+from ayon_deadline.plugins.publish.maya import startup_scripts
 
 
 @dataclass
@@ -55,6 +56,8 @@ class MayaPluginInfo(object):
     # Include all lights flag
     RenderSetupIncludeLights: str = field(default="1")
     StrictErrorChecking: bool = field(default=True)
+    StartupScript: str = field(default=None)
+
 
     def __post__init__(self):
         self._validate_deadline_bool_value()
@@ -167,6 +170,7 @@ class MayaSubmitDeadline(abstract_submit_deadline.AbstractSubmitDeadline,
         attr_values = self.get_attr_values_from_data(instance.data)
         strict_error_checking = attr_values.get("strict_error_checking",
                                                 self.strict_error_checking)
+
         plugin_info = MayaPluginInfo(
             SceneFile=self.scene_path,
             Version=cmds.about(version=True),
@@ -175,7 +179,8 @@ class MayaSubmitDeadline(abstract_submit_deadline.AbstractSubmitDeadline,
             RenderSetupIncludeLights=rs_include_lights,  # noqa
             ProjectPath=context.data["workspaceDir"],
             UsingRenderLayers=True,
-            StrictErrorChecking=strict_error_checking
+            StrictErrorChecking=strict_error_checking,
+            StartupScript=r"M:\ayon\raph_testing\launch_convert_references_to_unc.mel"
         )
 
         plugin_payload = asdict(plugin_info)
