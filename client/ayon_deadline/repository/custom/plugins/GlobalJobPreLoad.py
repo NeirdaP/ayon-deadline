@@ -929,9 +929,9 @@ def __main__(deadline_plugin):
         deadline_plugin.LogInfo("Kabaret Installed on {} !".format(deadline_plugin))
 
     # AYON
-    if job.GetJobEnvironmentKeyValue(
-            "AYON_RENDER_JOB"
-    ):
+    if job.GetJobEnvironmentKeyValue("AYON_RENDER_JOB") or 
+        job.GetJobEnvironmentKeyValue("AYON_PUBLISH_JOB") or
+        job.GetJobEnvironmentKeyValue("AYON_REMOTE_PUBLISH"):
 
         print("*** GlobalJobPreload {} start ...".format(__version__))
         print(">>> Getting job ...")
