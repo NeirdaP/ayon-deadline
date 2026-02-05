@@ -180,7 +180,7 @@ class MayaSubmitDeadline(abstract_submit_deadline.AbstractSubmitDeadline,
             ProjectPath=context.data["workspaceDir"],
             UsingRenderLayers=True,
             StrictErrorChecking=strict_error_checking,
-            StartupScript=r"M:\ayon\raph_testing\launch_convert_references_to_unc.mel"
+            StartupScript=r"R:\supamonks\production\homemade_softwares\convert_references_to_unc"
         )
 
         plugin_payload = asdict(plugin_info)
