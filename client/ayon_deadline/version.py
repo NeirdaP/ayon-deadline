@@ -1,3 +1,3 @@
 # -*- coding: utf-8 -*-
 """Package declaring AYON addon 'deadline' version."""
-__version__ = "0.5.19+smks-0.2.1"
+__version__ = "0.6.0+smks-0.2.1"

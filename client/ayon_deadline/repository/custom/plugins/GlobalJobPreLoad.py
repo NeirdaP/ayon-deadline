@@ -28,7 +28,8 @@ from Deadline.Scripting import (
     DirectoryUtils
 )
 
-__version__ = "1.2.1"
+
+__version__ = "1.2.5"
 VERSION_REGEX = re.compile(
     r"(?P<major>0|[1-9]\d*)"
     r"\.(?P<minor>0|[1-9]\d*)"
@@ -594,9 +595,15 @@ def inject_ayon_environment(deadlinePlugin):
         print("--- AYON executable: {}".format(exe))
 
         ayon_bundle_name = job.GetJobEnvironmentKeyValue("AYON_BUNDLE_NAME")
-        if not ayon_bundle_name:
+        ayon_studio_bundle_name = job.GetJobEnvironmentKeyValue(
+            "AYON_STUDIO_BUNDLE_NAME"
+        )
+        if not ayon_studio_bundle_name:
+            ayon_studio_bundle_name = ayon_bundle_name
+
+        if not ayon_studio_bundle_name:
             raise RuntimeError(
-                "Missing env var in job properties AYON_BUNDLE_NAME"
+                "Missing env var in job properties AYON_STUDIO_BUNDLE_NAME"
             )
 
         config = RepositoryUtils.GetPluginConfig("Ayon")
@@ -731,13 +738,19 @@ def inject_ayon_environment(deadlinePlugin):
                 "Failed to run AYON process to extract environments. Trying"
                 " to use legacy arguments."
             )
-            legacy_args_str = subprocess.list2cmdline(legacy_args)
-            process_exitcode = deadlinePlugin.RunProcess(
-                exe, legacy_args_str, os.path.dirname(exe), -1
-            )
-            if process_exitcode != 0:
-                raise RuntimeError(
-                    "Failed to run AYON process to extract environments."
+            temp_export_path = f"{export_path}.tmp"
+            with open(temp_export_path, "w"):
+                pass
+            try:
+                _extract_environments(
+                    ayon_server_url,
+                    ayon_api_key,
+                    ayon_studio_bundle_name,
+                    ayon_bundle_name,
+                    deadlinePlugin,
+                    exe,
+                    temp_export_path,
+                    job
                 )
 
         print(">>> Loading file ...")
@@ -770,6 +783,133 @@ def inject_ayon_environment(deadlinePlugin):
         print(traceback.format_exc())
         print("!!! Injection failed.")
         raise
+
+
+def _wait_for_in_progress(job, export_path):
+    """Check if another worker started extractenvironments already.
+
+    extractenvironments might be expensive operation, so first worker who
+    starts doing it creates empty file before it. All other workers should
+    wait until this file gets renamed to final name.
+    Raises:
+        (RuntimeError) if extraction takes more
+            than EXTRACT_ENVIRONMENT_TIMEOUT seconds
+    """
+    export_in_progress_path = f"{export_path}.tmp"
+    timeout = int(
+        job.GetJobEnvironmentKeyValue("AYON_EXTRACT_ENVIRONMENT_TIMEOUT")
+        or EXTRACT_ENVIRONMENT_TIMEOUT
+    )
+    while os.path.exists(export_in_progress_path):
+        file_modified  = datetime.fromtimestamp(
+            os.path.getmtime(export_in_progress_path)
+        )
+        date_diff = datetime.now() - file_modified
+        if date_diff > timedelta(seconds=timeout):
+            print(
+                "Previous extract environment process stuck for "
+                f"'{timeout}' sec. Starting it from scratch."
+            )
+            try:
+                os.remove(export_in_progress_path)
+                break
+            except (OSError, PermissionError):
+                raise RuntimeError(
+                    f"Failed to remove progress file "
+                    f"'{export_in_progress_path}'."
+                )
+        print("Extract environment process already triggered, waiting")
+        sleep(2)
+
+
+def _get_output_dir(job):
+    """Look for output dir where metadata.json should be created also."""
+    output_urls = ["OutputFilePath", "Output", "SceneFile"]
+    for output in output_urls:
+        output_value = job.GetJobPluginInfoKeyValue(output)
+        if not output_value:
+            continue
+        if os.path.isdir(output_value):
+            return output_value
+        if os.path.isfile(output_value):
+            return os.path.dirname(output_value)
+        # Path does not exist yet, guess if is file based on extension
+        _, ext = os.path.splitext(output_value)
+        if ext:
+            return os.path.dirname(output_value)
+
+    raise RuntimeError(
+        "Unable to find workfile location or"
+        " location where files should be rendered.")
+
+
+def _extract_environments(
+    ayon_server_url,
+    ayon_api_key,
+    ayon_studio_bundle_name,
+    ayon_bundle_name,
+    deadlinePlugin,
+    exe,
+    export_path,
+    job
+):
+    """Calls `applications.extractenvironments` cli to get farm based envs."""
+    print(f">>> Extracting environments to: {export_path}")
+
+    add_kwargs = {
+        "envgroup": "farm",
+        "project": job.GetJobEnvironmentKeyValue("AYON_PROJECT_NAME"),
+        "folder": job.GetJobEnvironmentKeyValue("AYON_FOLDER_PATH"),
+        "task": job.GetJobEnvironmentKeyValue("AYON_TASK_NAME"),
+        "app": job.GetJobEnvironmentKeyValue("AYON_APP_NAME"),
+    }
+    if not all(add_kwargs.values()):
+        raise RuntimeError(
+            "Missing required env vars: AYON_PROJECT_NAME,"
+            " AYON_FOLDER_PATH, AYON_TASK_NAME, AYON_APP_NAME"
+        )
+
+    # Use applications addon arguments
+    # TODO validate if applications addon should be used
+    args = [
+        "--headless",
+        "addon",
+        "applications",
+        "extractenvironments",
+        export_path
+    ]
+
+    for key, value in add_kwargs.items():
+        args.extend([f"--{key}", value])
+
+    environment = {
+        "AYON_SERVER_URL": ayon_server_url,
+        "AYON_API_KEY": ayon_api_key,
+        "AYON_STUDIO_BUNDLE_NAME": ayon_studio_bundle_name,
+        "AYON_BUNDLE_NAME": ayon_bundle_name,
+    }
+
+    for key in ("AYON_USE_STAGING", "AYON_IN_TESTS"):
+        value = job.GetJobEnvironmentKeyValue(key)
+        if value:
+            environment[key] = value
+
+    for env, val in environment.items():
+        # Add the env var for the Render Plugin that is about to render
+        deadlinePlugin.SetEnvironmentVariable(env, val)
+        # Add the env var for current calls to `DeadlinePlugin.RunProcess`
+        deadlinePlugin.SetProcessEnvironmentVariable(env, val)
+
+    args_str = subprocess.list2cmdline(args)
+    print(f">>> Executing: {exe} {args_str}")
+    _process_exitcode = deadlinePlugin.RunProcess(
+        exe, args_str, os.path.dirname(exe), -1
+    )
+    if _process_exitcode != 0:
+        raise RuntimeError(
+            "AYON process to extract environments"
+            f" exited with error code: {_process_exitcode}"
+        )
 
 
 def get_ayon_executable():

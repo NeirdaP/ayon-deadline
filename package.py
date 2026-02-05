@@ -1,6 +1,6 @@
 name = "deadline"
 title = "Deadline"
-version = "0.5.19+smks-0.2.1"
+version = "0.6.0+smks-0.2.1"
 
 client_dir = "ayon_deadline"
 
