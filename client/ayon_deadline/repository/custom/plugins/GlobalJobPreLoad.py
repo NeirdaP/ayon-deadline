@@ -1,21 +1,23 @@
-#!/usr/bin/env python3
+# /usr/bin/env python3
+# -*- coding: utf-8 -*-
+
 import functools
-import os
-import shutil
-import subprocess
 import sys
 import socket
+
+
+import os
 import tempfile
-import time
-import typing
+from datetime import datetime, timedelta
+import subprocess
 import json
 import platform
 import uuid
 import re
-from datetime import datetime
+from time import sleep
+import getpass
+from hashlib import sha256
 
-# /usr/bin/env python3
-# -*- coding: utf-8 -*-
 from Deadline.Plugins import DeadlinePlugin
 from Deadline.Scripting import (
     SystemUtils,
@@ -37,6 +39,7 @@ VERSION_REGEX = re.compile(
     r"(?:-(?P<prerelease>[a-zA-Z\d\-.]*))?"
     r"(?:\+(?P<buildmetadata>[a-zA-Z\d\-.]*))?"
 )
+EXTRACT_ENVIRONMENT_TIMEOUT = 30
 
 SMKS_PYTHON_PATH = r"R:\supamonks\production\homemade_softwares\smks_studio\smks_studio_home\python"
 SERVER_PYTHON_DIR = r"\\supafiles.isi01.supamonks.lan\IT\DeploiementPuppet\c_software\python_folders\Python3KBR"
@@ -586,11 +589,11 @@ def inject_ayon_environment(deadlinePlugin):
 
         if not exe:
             raise RuntimeError((
-                                   "AYON executable was not found in the semicolon "
-                                   "separated list \"{}\"."
-                                   "The path to the render executable can be configured"
-                                   " from the Plugin Configuration in the Deadline Monitor."
-                               ).format(exe_list))
+               "AYON executable was not found in the semicolon "
+               "separated list \"{}\"."
+               "The path to the render executable can be configured"
+               " from the Plugin Configuration in the Deadline Monitor."
+            ).format(exe_list))
 
         print("--- AYON executable: {}".format(exe))
 
@@ -606,137 +609,45 @@ def inject_ayon_environment(deadlinePlugin):
                 "Missing env var in job properties AYON_STUDIO_BUNDLE_NAME"
             )
 
-        config = RepositoryUtils.GetPluginConfig("Ayon")
+        ayon_server_url, ayon_api_key = handle_credentials(job)
 
-        ayon_server_url = config.GetConfigEntryWithDefault("AyonServerUrl", "")
-        ayon_api_key = config.GetConfigEntryWithDefault("AyonApiKey", "")
-        job_ayon_server_url = job.GetJobEnvironmentKeyValue("AYON_SERVER_URL")
-        job_ayon_api_key = job.GetJobEnvironmentKeyValue("AYON_API_KEY")
+        site_id = os.environ.get("AYON_SITE_ID")
+        shared_env_group = None
+        if site_id:
+            hash_base = f"{site_id}|{getpass.getuser()}"
+            hash_sha256 = sha256(hash_base.encode())
+            shared_env_group = hash_sha256.hexdigest()[-10:]
+        # drive caching of environment variables with env var
+        # it is recommended to use same value AYON_SITE_ID for 'same'
+        # render nodes (eg. same OS etc.)
+        if shared_env_group:
+            print(">>> Caching of environment file will be used.")
+            output_dir = _get_output_dir(job)
+            environment_file_name = f"env_{job.JobId}_{shared_env_group}.json"
+            export_dir_url = os.path.join(
+                output_dir,
+                ".ayon_env_cache"
+            )
 
-        # API key submitted with job environment will always take priority
-        if job_ayon_api_key:
-            ayon_api_key = job_ayon_api_key
+            if not os.path.exists(export_dir_url):
+                os.makedirs(export_dir_url, exist_ok=True)
 
-        # Allow custom AYON API key per server URL if server URL is submitted
-        # along with the job. The custom API keys can be configured on the
-        # Deadline Repository AYON Plug-in settings, in the format of
-        # `SERVER:PORT@APIKEY` per line.
-        elif job_ayon_server_url and job_ayon_server_url != ayon_server_url:
-            api_key = get_ayon_api_key_from_additional_servers(
-                config, job_ayon_server_url)
-            if api_key:
-                ayon_api_key = api_key
-            else:
-                print(
-                    "AYON Server URL submitted with job "
-                    f"'{job_ayon_server_url}' has no API key defined "
-                    "in AYON Deadline plugin configuration,"
-                    " `Additional AYON Servers` section."
-                    " Use Deadline monitor to modify the values."
-                    "Falling back to `AYON API key` set in `AYON Credentials`"
-                    " section of AYON plugin configuration."
-                )
-            ayon_server_url = job_ayon_server_url
+            export_path = os.path.join(
+                export_dir_url,
+                environment_file_name)
+            _wait_for_in_progress(job, export_path)
+        else:
+            # no caching - default behavior
+            temp_file_name = "{}_{}.json".format(
+                datetime.utcnow().strftime("%Y%m%d%H%M%S%f"),
+                str(uuid.uuid1())
+            )
+            export_path = os.path.join(tempfile.gettempdir(), temp_file_name)
 
-        if not all([ayon_server_url, ayon_api_key]):
-            raise RuntimeError((
-                "Missing required values for server url and api key. "
-                "Please fill in AYON Deadline plugin or provide by "
-                "AYON_SERVER_URL and AYON_API_KEY"
-            ))
-
-        # tempfile.TemporaryFile cannot be used because of locking
-        temp_file_name = "{}_{}.json".format(
-            datetime.utcnow().strftime("%Y%m%d%H%M%S%f"),
-            str(uuid.uuid1())
-        )
-        export_url = os.path.join(tempfile.gettempdir(), temp_file_name)
-        print(">>> Temporary path: {}".format(export_url))
-
-        add_kwargs = {
-            "envgroup": "farm",
-        }
-        # Support backwards compatible keys
-        for key, env_keys in (
-                ("project", ["AYON_PROJECT_NAME", "AVALON_PROJECT"]),
-                ("folder", ["AYON_FOLDER_PATH", "AVALON_ASSET"]),
-                ("task", ["AYON_TASK_NAME", "AVALON_TASK"]),
-                ("app", ["AYON_APP_NAME", "AVALON_APP_NAME"]),
-        ):
-            value = ""
-            for env_key in env_keys:
-                value = job.GetJobEnvironmentKeyValue(env_key)
-                if value:
-                    break
-            add_kwargs[key] = value
-
-        if not all(add_kwargs.values()):
-            raise RuntimeError((
-                "Missing required env vars: AYON_PROJECT_NAME,"
-                " AYON_FOLDER_PATH, AYON_TASK_NAME, AYON_APP_NAME"
-            ))
-
-        # Use applications addon arguments
-        # TODO validate if applications addon should be used
-        args = [
-            "--headless",
-            "addon",
-            "applications",
-            "extractenvironments",
-            export_url
-        ]
-
-        # staging requires passing argument
-        # TODO could be removed when PR in ayon-core starts to fill
-        #  'AYON_USE_STAGING' (https://github.com/ynput/ayon-core/pull/1130)
-        #  - add requirement for "core>=1.1.1" to 'package.py' when removed
-        settings_variant = job.GetJobEnvironmentKeyValue(
-            "AYON_DEFAULT_SETTINGS_VARIANT"
-        )
-        if settings_variant == "staging":
-            args.append("--use-staging")
-
-        # Backwards compatibility for older versions
-        legacy_args = [
-            "--headless",
-            "extractenvironments",
-            export_url
-        ]
-
-        for key, value in add_kwargs.items():
-            args.extend(["--{}".format(key), value])
-            # Legacy arguments expect '--asset' instead of '--folder'
-            if key == "folder":
-                key = "asset"
-            legacy_args.extend(["--{}".format(key), value])
-
-        environment = {
-            "AYON_SERVER_URL": ayon_server_url,
-            "AYON_API_KEY": ayon_api_key,
-            "AYON_BUNDLE_NAME": ayon_bundle_name,
-        }
-
-        for key in ("AYON_USE_STAGING", "AYON_IN_TESTS"):
-            value = job.GetJobEnvironmentKeyValue(key)
-            if value:
-                environment[key] = value
-
-        for env, val in environment.items():
-            # Add the env var for the Render Plugin that is about to render
-            deadlinePlugin.SetEnvironmentVariable(env, val)
-            # Add the env var for current calls to `DeadlinePlugin.RunProcess`
-            deadlinePlugin.SetProcessEnvironmentVariable(env, val)
-
-        args_str = subprocess.list2cmdline(args)
-        print(">>> Executing: {} {}".format(exe, args_str))
-        process_exitcode = deadlinePlugin.RunProcess(
-            exe, args_str, os.path.dirname(exe), -1
-        )
-
-        if process_exitcode != 0:
+        if not os.path.exists(export_path):
             print(
-                "Failed to run AYON process to extract environments. Trying"
-                " to use legacy arguments."
+                f">>> '{export_path}' with extracted environment doesn't "
+                "exist yet, running extraction process..."
             )
             temp_export_path = f"{export_path}.tmp"
             with open(temp_export_path, "w"):
@@ -752,12 +663,19 @@ def inject_ayon_environment(deadlinePlugin):
                     temp_export_path,
                     job
                 )
+                if (not os.path.exists(export_path) and
+                        os.path.exists(temp_export_path)):
+                    print(f"Creating env var file {export_path}")
+                    os.rename(temp_export_path, export_path)
+            finally:
+                if os.path.exists(temp_export_path):
+                    os.remove(temp_export_path)
 
-        print(">>> Loading file ...")
-        with open(export_url) as fp:
+        print(f">>> Loading file '{export_path}' ...")
+        with open(export_path) as fp:
             contents = json.load(fp)
 
-        for key, value in contents.items():
+        for key, value in sorted(contents.items()):
             deadlinePlugin.SetProcessEnvironmentVariable(key, value)
 
         if "PATH" in contents:
@@ -771,9 +689,6 @@ def inject_ayon_environment(deadlinePlugin):
             script_url = script_url.format(**contents).replace("\\", "/")
             print(">>> Setting script path {}".format(script_url))
             job.SetJobPluginInfoKeyValue("ScriptFilename", script_url)
-
-        print(">>> Removing temporary file")
-        os.remove(export_url)
 
         print(">> Injection end.")
     except Exception as e:
