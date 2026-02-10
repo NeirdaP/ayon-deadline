@@ -4,8 +4,6 @@
 import functools
 import sys
 import socket
-
-
 import os
 import tempfile
 from datetime import datetime, timedelta
@@ -345,18 +343,18 @@ def get_openpype_versions(dir_list):
 
 
 def get_requested_openpype_executable(
-        exe, dir_list, requested_version
+    exe, dir_list, requested_version
 ):
     requested_version_obj = OpenPypeVersion.from_string(requested_version)
     if not requested_version_obj:
         print((
-                  ">>> Requested version '{}' does not match version regex '{}'"
-              ).format(requested_version, VERSION_REGEX))
+            ">>> Requested version '{}' does not match version regex '{}'"
+        ).format(requested_version, VERSION_REGEX))
         return None
 
     print((
-              ">>> Scanning for compatible requested version {}"
-          ).format(requested_version))
+        ">>> Scanning for compatible requested version {}"
+    ).format(requested_version))
     openpype_versions = get_openpype_versions(dir_list)
     if not openpype_versions:
         return None
@@ -390,15 +388,15 @@ def get_requested_openpype_executable(
     if matching_item:
         version, version_dir = matching_item
         print((
-                  "*** Found exact match build version {} in {}"
-              ).format(version_dir, version))
+            "*** Found exact match build version {} in {}"
+        ).format(version_dir, version))
 
     else:
         version, version_dir = compatible_versions[-1]
 
         print((
-                  "*** Latest compatible version found is {} in {}"
-              ).format(version_dir, version))
+            "*** Latest compatible version found is {} in {}"
+        ).format(version_dir, version))
 
     # create list of executables for different platform and let
     # Deadline decide.
@@ -429,19 +427,19 @@ def inject_openpype_environment(deadlinePlugin):
             )
             if exe is None:
                 raise RuntimeError((
-                                       "Cannot find compatible version available for version {}"
-                                       " requested by the job. Please add it through plugin"
-                                       " configuration in Deadline or install it to configured"
-                                       " directory."
-                                   ).format(requested_version))
+                    "Cannot find compatible version available for version {}"
+                    " requested by the job. Please add it through plugin"
+                    " configuration in Deadline or install it to configured"
+                    " directory."
+                ).format(requested_version))
 
         if not exe:
             raise RuntimeError((
-                                   "OpenPype executable was not found in the semicolon "
-                                   "separated list \"{}\"."
-                                   "The path to the render executable can be configured"
-                                   " from the Plugin Configuration in the Deadline Monitor."
-                               ).format(";".join(exe_list)))
+                "OpenPype executable was not found in the semicolon "
+                "separated list \"{}\"."
+                "The path to the render executable can be configured"
+                " from the Plugin Configuration in the Deadline Monitor."
+            ).format(";".join(exe_list)))
 
         print("--- OpenPype executable: {}".format(exe))
 
@@ -450,13 +448,13 @@ def inject_openpype_environment(deadlinePlugin):
             datetime.utcnow().strftime("%Y%m%d%H%M%S%f"),
             str(uuid.uuid1())
         )
-        export_url = os.path.join(tempfile.gettempdir(), temp_file_name)
-        print(">>> Temporary path: {}".format(export_url))
+        export_path = os.path.join(tempfile.gettempdir(), temp_file_name)
+        print(">>> Temporary path: {}".format(export_path))
 
         args = [
             "--headless",
             "extractenvironments",
-            export_url
+            export_path
         ]
 
         add_kwargs = {
@@ -504,10 +502,10 @@ def inject_openpype_environment(deadlinePlugin):
             )
 
         print(">>> Loading file ...")
-        with open(export_url) as fp:
+        with open(export_path) as fp:
             contents = json.load(fp)
 
-        for key, value in contents.items():
+        for key, value in sorted(contents.items()):
             deadlinePlugin.SetProcessEnvironmentVariable(key, value)
 
         if "PATH" in contents:
@@ -523,7 +521,7 @@ def inject_openpype_environment(deadlinePlugin):
             job.SetJobPluginInfoKeyValue("ScriptFilename", script_url)
 
         print(">>> Removing temporary file")
-        os.remove(export_url)
+        os.remove(export_path)
 
         print(">> Injection end.")
     except Exception as e:
@@ -533,46 +531,6 @@ def inject_openpype_environment(deadlinePlugin):
         print(traceback.format_exc())
         print("!!! Injection failed.")
         raise
-
-
-def get_ayon_api_key_from_additional_servers(config, server):
-    """Get AYON API key from the list of additional servers.
-
-    The additional servers are configured on the DeadlineRepository AYON
-    Plug-in settings using the `AyonAdditionalServerUrls` param. Each line
-    represents a server URL with an API key, like:
-        server1:port@APIKEY1
-        server2:port@APIKEY2
-
-    Returns:
-        Optional[str]: If the server URL is found in the additional servers
-            then return the API key for that server.
-
-    """
-    additional_servers: str = config.GetConfigEntryWithDefault(
-        "AyonAdditionalServerUrls", "").strip()
-    if not additional_servers:
-        return
-
-    if not isinstance(additional_servers, list):
-        additional_servers = additional_servers.split(";")
-
-    for line in additional_servers:
-        line = line.strip()
-        # Ignore empty lines
-        if not line:
-            continue
-
-        # Log warning if additional server URL is misconfigured
-        # without an API key
-        if "@" not in line:
-            print("Configured additional server URL lacks "
-                  f"`@APIKEY` suffix: {line}")
-            continue
-
-        additional_server, api_key = line.split("@", 1)
-        if additional_server == server:
-            return api_key
 
 
 def inject_ayon_environment(deadlinePlugin):
@@ -867,11 +825,107 @@ def inject_render_job_id(deadlinePlugin):
     dependency_ids = job.JobDependencyIDs
     print(">>> Dependency IDs: {}".format(dependency_ids))
     render_job_ids = ",".join(dependency_ids)
-
     deadlinePlugin.SetProcessEnvironmentVariable(
         "RENDER_JOB_IDS", render_job_ids
     )
+
+    ayon_server_url, ayon_api_key = handle_credentials(job)
+
+    credentials = {
+        "AYON_SERVER_URL": ayon_server_url,
+        "AYON_API_KEY": ayon_api_key
+    }
+    for env, val in credentials.items():
+        job.SetJobEnvironmentKeyValue(env, val)
     print(">>> Injection end.")
+
+
+def handle_credentials(job):
+    """Returns a tuple of values for AYON_SERVER_URL and AYON_API_KEY
+
+    AYON_API_KEY might be overridden directly from job environments.
+    Or specific AYON_SERVER_URL might be attached to job to pick corespondent
+    AYON_API_KEY from plugin configuration.
+    """
+    config = RepositoryUtils.GetPluginConfig("Ayon")
+    ayon_server_url = config.GetConfigEntryWithDefault("AyonServerUrl", "")
+    ayon_api_key = config.GetConfigEntryWithDefault("AyonApiKey", "")
+
+    job_ayon_server_url = job.GetJobEnvironmentKeyValue("AYON_SERVER_URL")
+    job_ayon_api_key = job.GetJobEnvironmentKeyValue("AYON_API_KEY")
+
+    # API key submitted with job environment will always take priority
+    if job_ayon_api_key:
+        ayon_api_key = job_ayon_api_key
+
+    # Allow custom AYON API key per server URL if server URL is submitted
+    # along with the job. The custom API keys can be configured on the
+    # Deadline Repository AYON Plug-in settings, in the format of
+    # `SERVER:PORT@APIKEY` per line.
+    elif job_ayon_server_url and job_ayon_server_url != ayon_server_url:
+        api_key = _get_ayon_api_key_from_additional_servers(
+            config, job_ayon_server_url)
+        if api_key:
+            ayon_api_key = api_key
+            print(">>> Using API key from Additional AYON Servers.")
+        else:
+            print(
+                ">>> AYON Server URL submitted with job "
+                f"'{job_ayon_server_url}' has no API key defined "
+                "in AYON Deadline plugin configuration,"
+                " `Additional AYON Servers` section."
+                " Use Deadline monitor to modify the values."
+                "Falling back to `AYON API key` set in `AYON Credentials`"
+                " section of AYON plugin configuration."
+            )
+        ayon_server_url = job_ayon_server_url
+    if not all([ayon_server_url, ayon_api_key]):
+        raise RuntimeError(
+            "Missing required values for server url and api key. "
+            "Please fill in AYON Deadline plugin or provide by "
+            "AYON_SERVER_URL and AYON_API_KEY"
+        )
+    return ayon_server_url, ayon_api_key
+
+
+def _get_ayon_api_key_from_additional_servers(config, server):
+    """Get AYON API key from the list of additional servers.
+
+    The additional servers are configured on the DeadlineRepository AYON
+    Plug-in settings using the `AyonAdditionalServerUrls` param. Each line
+    represents a server URL with an API key, like:
+        server1:port@APIKEY1
+        server2:port@APIKEY2
+
+    Returns:
+        Optional[str]: If the server URL is found in the additional servers
+            then return the API key for that server.
+
+    """
+    additional_servers: str = config.GetConfigEntryWithDefault(
+        "AyonAdditionalServerUrls", "").strip()
+    if not additional_servers:
+        return
+
+    if not isinstance(additional_servers, list):
+        additional_servers = additional_servers.split(";")
+
+    for line in additional_servers:
+        line = line.strip()
+        # Ignore empty lines
+        if not line:
+            continue
+
+        # Log warning if additional server URL is misconfigured
+        # without an API key
+        if "@" not in line:
+            print("Configured additional server URL lacks "
+                  f"`@APIKEY` suffix: {line}")
+            continue
+
+        additional_server, api_key = line.split("@", 1)
+        if additional_server == server:
+            return api_key
 
 
 def __main__(deadline_plugin):
@@ -935,7 +989,6 @@ def __main__(deadline_plugin):
 
         print("*** GlobalJobPreload {} start ...".format(__version__))
         print(">>> Getting job ...")
-
         openpype_render_job = job.GetJobEnvironmentKeyValue(
             "OPENPYPE_RENDER_JOB")
         openpype_publish_job = job.GetJobEnvironmentKeyValue(
