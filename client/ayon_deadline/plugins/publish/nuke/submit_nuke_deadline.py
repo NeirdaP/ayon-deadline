@@ -121,7 +121,11 @@ class NukeSubmitDeadline(
                 scene_path = baking_script["bakeScriptPath"]
                 write_node_name = baking_script["bakeWriteNodeName"]
 
-                self.job_info.Name = os.path.basename(render_path)
+                folder_path = context.data["projectName"] + context.data["folderPath"]
+                version = f"v{context.data['version']:03}"
+                job_name = f"{folder_path} - {instance.name} - {version}"
+
+                self.job_info.Name = job_name
 
                 # baking job shouldn't be split
                 self.job_info.ChunkSize = 999999
@@ -160,7 +164,15 @@ class NukeSubmitDeadline(
         job_info.LimitGroups.extend(limit_groups)
 
         render_path = instance.data["path"]
+
         job_info.Name = os.path.basename(render_path)
+
+        context = instance.context
+        folder_path = context.data["projectName"] + context.data["folderPath"]
+        version = f"v{context.data['version']:03}"
+        job_name = f"{folder_path} - {instance.name} - {version}.baking"
+
+        job_info.Name = job_name
 
         return job_info
 
