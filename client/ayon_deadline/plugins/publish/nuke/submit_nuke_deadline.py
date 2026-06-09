@@ -123,7 +123,7 @@ class NukeSubmitDeadline(
 
                 folder_path = context.data["projectName"] + context.data["folderPath"]
                 version = f"v{context.data['version']:03}"
-                job_name = f"{folder_path} - {instance.name} - {version}"
+                job_name = f"{folder_path} - {instance.name} - {version}.baking"
 
                 self.job_info.Name = job_name
 
@@ -170,7 +170,7 @@ class NukeSubmitDeadline(
         context = instance.context
         folder_path = context.data["projectName"] + context.data["folderPath"]
         version = f"v{context.data['version']:03}"
-        job_name = f"{folder_path} - {instance.name} - {version}.baking"
+        job_name = f"{folder_path} - {instance.name} - {version}"
 
         job_info.Name = job_name
 
