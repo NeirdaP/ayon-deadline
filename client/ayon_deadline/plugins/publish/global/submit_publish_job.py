@@ -156,12 +156,12 @@ class ProcessSubmittedJobOnFarm(pyblish.api.InstancePlugin,
         Returns:
             (str): deadline_publish_job_id
         """
-        data = instance.data.copy()
-        product_name = data["productName"]
-        job_name = "Publish - {}".format(product_name)
 
         context = instance.context
         anatomy = context.data["anatomy"]
+        folder_path = context.data['projectName'] + context.data['folderPath']
+        version = f"v{context.data['version']:03}"
+        job_name = f"{folder_path} - {instance.name} - {version} - Publish"
 
         # instance.data.get("productName") != instances[0]["productName"]
         # 'Main' vs 'renderMain'
