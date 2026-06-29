@@ -180,7 +180,7 @@ class MayaSubmitDeadline(abstract_submit_deadline.AbstractSubmitDeadline,
             ProjectPath=context.data["workspaceDir"],
             UsingRenderLayers=True,
             StrictErrorChecking=strict_error_checking,
-            StartupScript="R:/supamonks/production/homemade_softwares/convert_references_to_unc/"
+            StartupScript="M:/fabLibrary/TD/Deadline/convert_references_to_unc/"
                           "launch_convert_references_to_unc.mel"
         )
 
